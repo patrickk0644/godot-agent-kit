@@ -22,6 +22,11 @@ extends Node
 ##     --hide=NameA,Roof*          hide every node whose name matches (wildcards allowed) before the shot
 ##     --no-ui                     hide every CanvasLayer (world only)
 ##     --shot-size=WxH             render the 3D view at this size, whatever the window size is
+##   --shots=FILE                  take many 3D screenshots in one start and quit. One shot per line, # starts a comment:
+##                                 OUTPUT.png  camera x,y,z  target x,y,z  [fov]
+##                                 --frames counts before every shot, --delay only before the first; --hide, --no-ui and
+##                                 --shot-size work as above. Ends with a SHOTS line.
+##                                 Exit code 0 = all saved, 1 = some failed, 2 = bad list
 ##
 ##   --perf[=SEC]                  measure frame times for SEC seconds (default 6), print PERF lines and quit
 ##     --perf-warmup=SEC           warm-up before measuring (default 3)
@@ -65,7 +70,9 @@ func _run() -> void:
 	if _args.has("tree"):
 		await get_tree().process_frame
 		_print_tree(int(_args["tree"]) if String(_args["tree"]) != "" else 3)
-	if _args.has("screenshot"):
+	if _args.has("shots"):
+		await _shots()
+	elif _args.has("screenshot"):
 		await _screenshot()
 	elif _args.has("perf"):
 		await _perf()
@@ -184,6 +191,11 @@ func _screenshot() -> void:
 	_apply_hide()
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
+	get_tree().quit(0 if await _save_shot(path) else 1)
+
+
+## Saves what the viewport shows now (or the 3D view at --shot-size). Prints the result; true = saved.
+func _save_shot(path: String) -> bool:
 	var img: Image
 	if _args.has("shot-size") and _size(String(_args["shot-size"])) != Vector2i.ZERO:
 		img = await _render_at(_size(String(_args["shot-size"])))
@@ -199,7 +211,75 @@ func _screenshot() -> void:
 		print("SCREENSHOT_SAVED %s %dx%d" % [path, img.get_width(), img.get_height()])
 	else:
 		printerr("AGENT_ERROR screenshot not saved (error %d): %s" % [err, path])
-	get_tree().quit(0 if err == OK else 1)
+	return err == OK
+
+
+## One shot per element: {path, cam, look, fov}. Empty (after AGENT_ERROR) when any line cannot be read: finding a typo
+## before the first shot is cheaper than finding a missing picture after the last one.
+func _read_shots(list: String) -> Array[Dictionary]:
+	var shots: Array[Dictionary] = []
+	var none: Array[Dictionary] = []
+	var f := FileAccess.open(list, FileAccess.READ)
+	if f == null:
+		printerr("AGENT_ERROR --shots: cannot open '%s' (error %d)" % [list, FileAccess.get_open_error()])
+		return none
+	var line_no := 0
+	while not f.eof_reached():
+		line_no += 1
+		var line := f.get_line().get_slice("#", 0).replace("\t", " ").strip_edges()
+		if line == "":
+			continue
+		var w := line.split(" ", false)
+		if w.size() < 3 or w.size() > 4 or not _is_vec3(w[1]) or not _is_vec3(w[2]) \
+				or (w.size() == 4 and not (w[3].is_valid_float() and float(w[3]) >= 1.0 and float(w[3]) <= 179.0)):
+			printerr("AGENT_ERROR %s:%d: expected 'OUTPUT.png x,y,z x,y,z [fov]', got '%s'" % [list, line_no, line])
+			return none
+		shots.append({"path": w[0], "cam": w[1], "look": w[2], "fov": w[3] if w.size() == 4 else ""})
+	if shots.is_empty():
+		printerr("AGENT_ERROR --shots: no shot in '%s'" % list)
+	return shots
+
+
+func _is_vec3(s: String) -> bool:
+	var p := s.split(",")
+	return p.size() == 3 and p[0].is_valid_float() and p[1].is_valid_float() and p[2].is_valid_float()
+
+
+func _shots() -> void:
+	if _headless():
+		printerr("AGENT_ERROR --shots needs a window: --headless has no renderer")
+		get_tree().quit(2)
+		return
+	var shots := _read_shots(String(_args["shots"]))
+	if shots.is_empty():
+		get_tree().quit(2)
+		return
+	var t0 := Time.get_ticks_msec()
+	if _args.has("delay"):
+		await get_tree().create_timer(float(_args["delay"]), true, false, true).timeout
+	var game_cam := get_viewport().get_camera_3d()
+	var saved := 0
+	for i in shots.size():
+		_args["cam"] = shots[i]["cam"]
+		_args["look"] = shots[i]["look"]
+		_args.erase("fov")
+		if String(shots[i]["fov"]) != "":
+			_args["fov"] = shots[i]["fov"]
+		_place_camera()
+		var cam := get_viewport().get_camera_3d()
+		for k in maxi(int(_args.get("frames", "30")), 1):
+			await get_tree().process_frame
+		if i == 0:
+			_apply_hide()
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		if await _save_shot(String(shots[i]["path"])):
+			saved += 1
+		if is_instance_valid(game_cam):  # the next camera copies its lens from the game's camera, not from this one
+			game_cam.make_current()
+		cam.free()
+	print("SHOTS saved=%d/%d sec=%.1f" % [saved, shots.size(), (Time.get_ticks_msec() - t0) / 1000.0])
+	get_tree().quit(0 if saved == shots.size() else 1)
 
 
 ## Renders the active 3D camera's view into a separate SubViewport of the requested size. The world and the

@@ -1,0 +1,5 @@
+# Viewpoints for --shots. One shot per line: output file, camera position, target, optional field of view.
+# Relative output paths start at the project folder.
+shots/overview.png   0,9,13    0,0,1
+shots/crate.png      8,2,3     6,0.5,0
+shots/decals.png    -6,6,3    -6,0,0    40

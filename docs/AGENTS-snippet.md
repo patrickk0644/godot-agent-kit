@@ -23,5 +23,9 @@ Never report a change as done without running the checks below. Read the printed
   `godot --headless --path . -s res://addons/agent_kit/dump_scene.gd -- --out=zfight_dump`
   `python tools/zfight_scan.py zfight_dump`
   `ZFIGHT tight=0` is the goal. Each reported cluster names both nodes and the world position.
+- To look at several places, or to compare before and after, list the viewpoints in a file instead of starting the
+  project once per picture. One line per shot: `shots/hall.png x,y,z x,y,z` (camera, then target).
+  `godot --path . -- --no-focus --shots=viewpoints.txt`
+  `SHOTS saved=n/n` must show the same number twice. LOOK at every image.
 - Run one Godot process at a time. Two at once make each other slow and the timings meaningless.
 ```
