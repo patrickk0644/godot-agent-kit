@@ -13,6 +13,7 @@ the engine. This kit turns each of those questions into one command that prints 
 | Does the project boot? | `-- --quit-after=3` | engine errors, `ORPHANS n` |
 | What does it look like from here? | `-- --screenshot=a.png --cam=… --look=…` | `SCREENSHOT_SAVED` |
 | Did it get slower? | `-- --perf=6 --cam=… --look=…` | `PERF fps=… avg_ms=… p99_ms=…` |
+| Does it stutter? | `-- --hitch` | `HITCH ms=… at=…` per slow frame, `HITCHES count=…` |
 | What is in the running scene? | `-- --tree=2` | `TREE …`, `NODES …` |
 | Is anything z-fighting? | `dump_scene.gd` + `zfight_scan.py` | `ZFIGHT tight=… near=… wide=…` |
 
@@ -96,6 +97,8 @@ godot --path . -- --no-focus --perf=6 --cam=12,3,8 --look=12,1,0
 | `--shot-size=WxH` | render the 3D view at this size, whatever the window size is |
 | `--perf[=SEC]` | measure frame times for SEC seconds (default 6), print, quit |
 | `--perf-warmup=SEC` / `--perf-vsync` | warm-up before measuring (default 3) / keep vsync on |
+| `--hitch[=MS]` | play normally, print every frame longer than MS (default 50), then a summary, and quit |
+| `--hitch-time=SEC` / `--hitch-warmup=SEC` | how long to watch (default 10) / ignore the first seconds (default 2) |
 
 Output of a `--perf` run:
 
@@ -104,8 +107,27 @@ PERF fps=2932.6 avg_ms=0.34 p50_ms=0.31 p99_ms=0.63 max_ms=0.99 frames=8798 draw
 PERFMS process=0.96 physics_step=0.01 steps_per_frame=0.02 physics_total=0.00 render_cpu=0.09 render_gpu=0.08 setup=0.00
 ```
 
+Output of a `--hitch` run on `demo/hitch_demo.tscn`, a scene that stalls for 30, 60 and 120 ms in turn:
+
+```
+HITCH ms=62.0 at=1.53 frame=123 nodes=+0
+HITCH ms=122.6 at=3.09 frame=255 nodes=+50
+HITCH ms=71.1 at=3.49 frame=285 nodes=+0
+HITCH ms=62.3 at=6.03 frame=480 nodes=+0
+HITCH ms=123.1 at=7.59 frame=591 nodes=+50
+HITCHES count=5 over_ms=50.0 worst_ms=123.1 hitch_total_ms=441.1 p50_ms=10.23 p99_ms=33.13 frames=790 sec=10.0
+```
+
+`at` is seconds since watching began and `nodes` is how many nodes the scene tree gained or lost during that frame: the
+120 ms stall also spawns 50 nodes. The 71 ms line is not one of the scene's stalls. The CPU was fully loaded by other
+programs during this run, and a hitch caused by them looks the same. The exit code is 0 without a hitch, 1 with at
+least one and 2 for a bad argument.
+
 Things to know:
 
+- `--perf` averages over a still view and turns vsync off; `--hitch` changes no setting and looks for single bad frames.
+  Run it twice before blaming your code: a real hitch comes back at the same moment, noise from the machine does not.
+- `--hitch` and `--perf` quit by themselves. A shorter `--quit-after` ends the run before the summary is printed.
 - A screenshot needs a renderer. With `--headless` the switch prints `AGENT_ERROR` and exits with code 2.
 - `--perf` with `--headless` works but measures script, physics and animation only: there is no draw step.
 - If your game re-activates its own camera every frame, it will take the view back from `--cam`.
