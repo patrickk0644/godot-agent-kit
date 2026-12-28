@@ -16,6 +16,7 @@ the engine. This kit turns each of those questions into one command that prints 
 | Did it get slower? | `-- --perf=6 --cam=… --look=…` | `PERF fps=… avg_ms=… p99_ms=…` |
 | Does it stutter? | `-- --hitch` | `HITCH ms=… at=…` per slow frame, `HITCHES count=…` |
 | What is in the running scene? | `-- --tree=2` | `TREE …`, `NODES …` |
+| What does it look like from several places? | `-- --shots=viewpoints.txt` | `SCREENSHOT_SAVED` per shot, `SHOTS saved=n/n` |
 | Is anything z-fighting? | `dump_scene.gd` + `zfight_scan.py` | `ZFIGHT tight=… near=… wide=…` |
 
 Status: **0.1, young.** Developed and tested on Godot 4.7.2 on Windows. It only uses long-standing Godot 4 APIs, but
@@ -98,6 +99,7 @@ godot --path . -- --no-focus --perf=6 --cam=12,3,8 --look=12,1,0
 | `--hide=NameA,Roof*` | hide matching nodes first (to look inside a building, for example) |
 | `--no-ui` | hide every CanvasLayer |
 | `--shot-size=WxH` | render the 3D view at this size, whatever the window size is |
+| `--shots=FILE` | take every screenshot listed in FILE in one start and quit; exit code 0 means all were saved |
 | `--perf[=SEC]` | measure frame times for SEC seconds (default 6), print, quit |
 | `--perf-warmup=SEC` / `--perf-vsync` | warm-up before measuring (default 3) / keep vsync on |
 | `--hitch[=MS]` | play normally, print every frame longer than MS (default 50), then a summary, and quit |
@@ -155,6 +157,33 @@ Things to know:
 - `process` and `physics_step` in `PERFMS` are the engine's monitors, which hold the worst value of the last second.
   Compare `avg_ms` and `p99_ms` between runs; use `PERFMS` to see where the time goes.
 - Measure before and after from the same viewpoint, with nothing else heavy running.
+
+#### Many viewpoints in one start
+
+Starting a project often takes longer than the picture. `--shots` starts it once and walks through a list, which also
+makes before/after sets repeatable. One shot per line: output file, camera position, target and an optional field of
+view. This is `demo/viewpoints.txt` without its comments:
+
+```
+shots/overview.png   0,9,13    0,0,1
+shots/crate.png      8,2,3     6,0.5,0
+shots/decals.png    -6,6,3    -6,0,0    40
+```
+
+```
+godot --path . -- --no-focus --shots=demo/viewpoints.txt
+```
+
+```
+SCREENSHOT_SAVED shots/overview.png 1280x720
+SCREENSHOT_SAVED shots/crate.png 1280x720
+SCREENSHOT_SAVED shots/decals.png 1280x720
+SHOTS saved=3/3 sec=1.6
+```
+
+`--frames` counts before every shot, `--delay` only before the first. The list is checked before the first shot: a line
+that cannot be read prints `AGENT_ERROR` with its line number and exits with code 2. File names cannot contain spaces
+or `#`. The list is for 3D viewpoints only.
 
 ### 3. Z-fight scan
 
