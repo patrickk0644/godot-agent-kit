@@ -12,6 +12,7 @@ the engine. This kit turns each of those questions into one command that prints 
 | Do my scripts compile? | `check_scripts.gd -- --changed` | `CHECK OK` / `CHECK FAIL` per script |
 | Does the project boot? | `-- --quit-after=3` | engine errors, `ORPHANS n` |
 | What does it look like from here? | `-- --screenshot=a.png --cam=… --look=…` | `SCREENSHOT_SAVED` |
+| Does this key or button work? | `-- --keys=Escape@1 --click=640,360@2` | `KEY …`, `CLICK … on=<control>` |
 | Did it get slower? | `-- --perf=6 --cam=… --look=…` | `PERF fps=… avg_ms=… p99_ms=…` |
 | What is in the running scene? | `-- --tree=2` | `TREE …`, `NODES …` |
 | Is anything z-fighting? | `dump_scene.gd` + `zfight_scan.py` | `ZFIGHT tight=… near=… wide=…` |
@@ -87,6 +88,8 @@ godot --path . -- --no-focus --perf=6 --cam=12,3,8 --look=12,1,0
 | `--window=WxH` | resize the window first |
 | `--no-focus` | the window never takes keyboard focus, so it does not interrupt a person using the machine |
 | `--tree[=DEPTH]` | print the scene tree (name, class, script) and node counts |
+| `--keys=NAME@SEC[,NAME@SEC]` | press and release a key SEC seconds after the start: `Escape@1`, `Ctrl+S@2.5` |
+| `--click=x,y@SEC[,x,y@SEC]` | left-click at this pixel of a screenshot (taken without `--shot-size`) |
 | `--screenshot=PATH` | save a PNG or JPG and quit; exit code 0 means saved |
 | `--frames=N` / `--delay=SEC` | wait N frames (default 30) or SEC seconds before the shot |
 | `--cam=x,y,z --look=x,y,z --fov=DEG` | shoot from a temporary Camera3D |
@@ -96,6 +99,24 @@ godot --path . -- --no-focus --perf=6 --cam=12,3,8 --look=12,1,0
 | `--shot-size=WxH` | render the 3D view at this size, whatever the window size is |
 | `--perf[=SEC]` | measure frame times for SEC seconds (default 6), print, quit |
 | `--perf-warmup=SEC` / `--perf-vsync` | warm-up before measuring (default 3) / keep vsync on |
+
+`--keys` and `--click` let an agent open a menu and look at it. In the demo scene M opens a menu with one button, which
+paints the crate red:
+
+```
+godot --path . -- --no-focus --keys=M@0.5 --click=640,320@1 --screenshot=shots/menu.png
+```
+
+```
+KEY M at=0.51
+CLICK 640,320 at=1.01 on=/root/Demo/Menu/Panel/PaintCrate
+SCREENSHOT_SAVED shots/menu.png 1280x720
+```
+
+`on` is the control under the pointer, or `-` when there is none, so a click that missed is visible without opening the
+image. The screenshot waits for the last key or click and counts its `--frames` from there. Key names are the ones Godot
+uses (`Escape`, `Space`, `F5`, `Shift+Tab`). A name, position or time that cannot be read prints `AGENT_ERROR` and exits
+with code 2 before anything is sent. `--keys` also works with `--headless`; `--click` needs a window.
 
 Output of a `--perf` run:
 
