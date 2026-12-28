@@ -1,0 +1,12 @@
+# Godot
+.godot/
+*.translation
+export_presets.cfg
+
+# Agent Kit output
+zfight_dump/
+shots/
+
+# Python
+__pycache__/
+*.pyc
