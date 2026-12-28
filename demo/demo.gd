@@ -10,6 +10,11 @@ extends Node3D
 ##   Crate             a box resting on the floor                        -> not reported (faces point away from each other)
 ##   DoubleSidedCard   a downward-facing, double-sided card on the floor -> BACK TO BACK
 ##   Tiles (MultiMesh) three coplanar tiles                              -> TIGHT (only when run with a window)
+##
+## For --keys and --click: M opens and closes a menu, and its button paints the crate red.
+
+var _menu: CanvasLayer = null
+var _crate_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
@@ -25,7 +30,8 @@ func _ready() -> void:
 	var crate := MeshInstance3D.new()
 	crate.name = "Crate"
 	var box := BoxMesh.new()
-	box.material = _mat("wood", Color(0.6, 0.42, 0.25))
+	_crate_mat = _mat("wood", Color(0.6, 0.42, 0.25))
+	box.material = _crate_mat
 	crate.mesh = box
 	crate.position = Vector3(6, 0.5, 0)
 	add_child(crate)
@@ -70,6 +76,32 @@ func _ready() -> void:
 	add_child(cam)
 	cam.look_at(Vector3(0, 0, 1))
 	cam.make_current()
+	_build_menu()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key != null and key.pressed and not key.echo and key.keycode == KEY_M:
+		_menu.visible = not _menu.visible
+
+
+func _build_menu() -> void:
+	_menu = CanvasLayer.new()
+	_menu.name = "Menu"
+	_menu.visible = false
+	add_child(_menu)
+	var panel := Panel.new()
+	panel.name = "Panel"
+	panel.position = Vector2(480, 240)
+	panel.size = Vector2(320, 160)
+	_menu.add_child(panel)
+	var button := Button.new()
+	button.name = "PaintCrate"
+	button.text = "Paint the crate red"
+	button.position = Vector2(40, 50)
+	button.size = Vector2(240, 60)
+	button.pressed.connect(func() -> void: _crate_mat.albedo_color = Color(0.9, 0.1, 0.1))
+	panel.add_child(button)
 
 
 func _mat(mat_name: String, colour: Color) -> StandardMaterial3D:

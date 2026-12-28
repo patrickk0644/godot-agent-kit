@@ -16,6 +16,9 @@ Never report a change as done without running the checks below. Read the printed
 - After a visual change, take a screenshot from a fixed viewpoint and LOOK at the image:
   `godot --path . -- --no-focus --screenshot=shots/check.png --shot-size=1920x1080 --cam=x,y,z --look=x,y,z`
   A screenshot needs a window; it does not work with `--headless`.
+- To check a menu or anything else behind a key or a button, open it with synthetic input and LOOK at the image:
+  `godot --path . -- --no-focus --keys=Escape@1 --click=640,360@2 --screenshot=shots/menu.png`
+  Take x,y from an earlier screenshot made without `--shot-size`. `CLICK … on=-` means the click hit no control.
 - Before and after a change that may cost frame time, measure from the same viewpoint and compare `avg_ms` and `p99_ms`:
   `godot --path . -- --no-focus --perf=6 --cam=x,y,z --look=x,y,z`
   Close other heavy programs first, and never compare a headless number with a windowed one.

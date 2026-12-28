@@ -13,6 +13,12 @@ extends Node
 ##   --no-focus                    the window never takes keyboard focus (useful while a person uses the machine)
 ##   --tree[=DEPTH]                print the scene tree (name, class, script) down to DEPTH levels (default 3)
 ##
+##   --keys=NAME@SEC[,NAME@SEC]    press and release a key SEC seconds after the start; prints KEY. Names are Godot's own:
+##                                 Escape, Tab, Space, F5, Ctrl+S
+##   --click=x,y@SEC[,x,y@SEC]     left-click there; prints CLICK with the control that was hit. x,y are the pixels of a
+##                                 --screenshot taken without --shot-size. Needs a window; --keys also works with --headless
+##                                 a bad name, position or time prints AGENT_ERROR and quits with exit code 2
+##
 ##   --screenshot=PATH             save a PNG or JPG of the viewport and quit (exit code 0 = saved)
 ##     --frames=N                  frames to wait before the shot (default 30)
 ##     --delay=SEC                 wait real time instead of frames (to catch an animation at a given moment)
@@ -37,6 +43,7 @@ extends Node
 ## Lines printed: SCREENSHOT_SAVED, PERF, PERFMS, HITCH, HITCHES, TREE, NODES, ORPHANS, AGENT_ERROR.
 
 var _args: Dictionary = {}
+var _input_pending := false
 
 
 func _ready() -> void:
@@ -66,6 +73,12 @@ func _run() -> void:
 				w.position = DisplayServer.screen_get_position(w.current_screen)
 	if _args.has("scene"):
 		await _open_scene(String(_args["scene"]))
+	if _args.has("keys") or _args.has("click"):
+		var events := _parse_input()
+		if events.is_empty():
+			get_tree().quit(2)
+			return
+		_send_input(events)
 	if _args.has("quit-after"):
 		_quit_after(float(_args["quit-after"]))
 	if _args.has("tree"):
@@ -174,6 +187,115 @@ func _apply_hide() -> void:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# --keys, --click
+# ---------------------------------------------------------------------------------------------------------------------
+
+## Every requested key and click in time order: {at: float, key: int} or {at: float, pos: Vector2}.
+## Empty (after AGENT_ERROR) when any part cannot be read: half a sequence would test something else.
+func _parse_input() -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	var none: Array[Dictionary] = []
+	if _args.has("click") and _headless():
+		printerr("AGENT_ERROR --click needs a window: with --headless it is 64x64 pixels and clicks miss")
+		return none
+	for item: String in String(_args.get("keys", "")).split(",", false):
+		var key := OS.find_keycode_from_string(item.get_slice("@", 0).strip_edges())
+		if item.count("@") != 1 or not _is_time(item.get_slice("@", 1)) or (key & KEY_CODE_MASK) == 0:
+			printerr("AGENT_ERROR bad key '%s' (expected NAME@SEC, e.g. Escape@1.5)" % item)
+			return none
+		events.append({"at": float(item.get_slice("@", 1)), "key": key})
+	var parts := String(_args.get("click", "")).split(",", false)
+	for i in range(0, parts.size(), 2):
+		var y_at := parts[i + 1] if i + 1 < parts.size() else ""
+		if y_at.count("@") != 1 or not parts[i].is_valid_float() or not y_at.get_slice("@", 0).is_valid_float() \
+				or not _is_time(y_at.get_slice("@", 1)):
+			printerr("AGENT_ERROR bad click '%s,%s' (expected x,y@SEC, e.g. 640,360@2)" % [parts[i], y_at])
+			return none
+		events.append({"at": float(y_at.get_slice("@", 1)), "pos": Vector2(float(parts[i]), float(y_at.get_slice("@", 0)))})
+	if events.is_empty():
+		printerr("AGENT_ERROR --keys / --click without a value")
+	events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["at"]) < float(b["at"]))
+	return events
+
+
+func _is_time(s: String) -> bool:
+	return s.is_valid_float() and float(s) >= 0.0
+
+
+func _send_input(events: Array[Dictionary]) -> void:
+	_input_pending = true
+	var t0 := Time.get_ticks_usec()
+	for e in events:
+		while (Time.get_ticks_usec() - t0) / 1e6 < float(e["at"]):  # a SceneTreeTimer can fire a frame early
+			await get_tree().process_frame
+		var at := (Time.get_ticks_usec() - t0) / 1e6
+		if e.has("key"):
+			var key: int = e["key"]
+			Input.parse_input_event(_key_event(key, true))
+			await _hold()
+			Input.parse_input_event(_key_event(key, false))
+			print("KEY %s at=%.2f" % [OS.get_keycode_string(key), at])
+		else:
+			await _click(e["pos"], at)
+	await get_tree().process_frame
+	_input_pending = false
+
+
+func _key_event(key: int, pressed: bool) -> InputEventKey:
+	var ev := InputEventKey.new()
+	var code := key & KEY_CODE_MASK
+	ev.keycode = code as Key
+	ev.physical_keycode = code as Key
+	ev.key_label = code as Key
+	ev.ctrl_pressed = (key & KEY_MASK_CTRL) != 0
+	ev.shift_pressed = (key & KEY_MASK_SHIFT) != 0
+	ev.alt_pressed = (key & KEY_MASK_ALT) != 0
+	ev.meta_pressed = (key & KEY_MASK_META) != 0
+	if not ev.ctrl_pressed and not ev.alt_pressed and not ev.meta_pressed:  # text fields read the character, not the key
+		if code >= KEY_A and code <= KEY_Z:
+			ev.unicode = code if ev.shift_pressed else code + 32
+		elif (code >= KEY_0 and code <= KEY_9 and not ev.shift_pressed) or code == KEY_SPACE:
+			ev.unicode = code
+	ev.pressed = pressed
+	return ev
+
+
+func _click(pos: Vector2, at: float) -> void:
+	# Input events use window pixels. They differ from screenshot pixels when the project stretches or letterboxes.
+	var root := get_tree().root
+	var p := root.get_final_transform() * root.get_stretch_transform().affine_inverse() * pos
+	var move := InputEventMouseMotion.new()  # hover first, as a real mouse would
+	move.position = p
+	move.global_position = p
+	Input.parse_input_event(move)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var hit: Control = root.call("gui_get_hovered_control") if root.has_method("gui_get_hovered_control") else null
+	var on := String(hit.get_path()) if hit != null else "-"
+	for pressed: bool in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		ev.pressed = pressed
+		ev.position = p
+		ev.global_position = p
+		Input.parse_input_event(ev)
+		if pressed:
+			await _hold()
+	print("CLICK %d,%d at=%.2f on=%s" % [int(pos.x), int(pos.y), at, on])
+
+
+## Keeps a key or button down for two physics steps, so code that polls Input in _physics_process sees it at any frame
+## rate. Gives up after 0.25 s of real time: with Engine.time_scale at 0 there are no physics steps.
+func _hold() -> void:
+	var step := Engine.get_physics_frames()
+	var t0 := Time.get_ticks_msec()
+	await get_tree().process_frame
+	while Engine.get_physics_frames() < step + 2 and Time.get_ticks_msec() - t0 < 250:
+		await get_tree().process_frame
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # --screenshot
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -186,7 +308,11 @@ func _screenshot() -> void:
 	_place_camera()
 	if _args.has("delay"):
 		await get_tree().create_timer(float(_args["delay"]), true, false, true).timeout
+		while _input_pending:  # never shoot before the last key or click was sent
+			await get_tree().process_frame
 	else:
+		while _input_pending:
+			await get_tree().process_frame
 		for i in maxi(int(_args.get("frames", "30")), 1):
 			await get_tree().process_frame
 	_apply_hide()
