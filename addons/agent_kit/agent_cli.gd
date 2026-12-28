@@ -28,7 +28,13 @@ extends Node
 ##     --perf-vsync                keep vsync on (default: off, so the number is not capped by the display)
 ##     --cam / --look / --hide     same as above: measure from a fixed, repeatable viewpoint
 ##
-## Lines printed: SCREENSHOT_SAVED, PERF, PERFMS, TREE, NODES, ORPHANS, AGENT_ERROR.
+##   --hitch[=MS]                  play normally, print every frame longer than MS (default 50), then a summary, and quit
+##     --hitch-time=SEC            how long to watch (default 10)
+##     --hitch-warmup=SEC          ignore the first SEC seconds (default 2: loading and first-use shader compilation)
+##     --cam / --look / --hide     same as above
+##                                 exit code 0 = no hitch, 1 = at least one, 2 = bad argument
+##
+## Lines printed: SCREENSHOT_SAVED, PERF, PERFMS, HITCH, HITCHES, TREE, NODES, ORPHANS, AGENT_ERROR.
 
 var _args: Dictionary = {}
 
@@ -69,6 +75,8 @@ func _run() -> void:
 		await _screenshot()
 	elif _args.has("perf"):
 		await _perf()
+	elif _args.has("hitch"):
+		await _hitch()
 
 
 func _headless() -> bool:
@@ -304,6 +312,62 @@ func _perf() -> void:
 	print("PERFMS process=%.2f physics_step=%.2f steps_per_frame=%.2f physics_total=%.2f render_cpu=%.2f render_gpu=%.2f setup=%.2f" % [
 		proc / n, phys / n, steps, phys / n * steps, rcpu / n, rgpu / n, setup / n])
 	get_tree().quit()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# --hitch
+# ---------------------------------------------------------------------------------------------------------------------
+
+## Reads a number argument; an empty value gives the default. Returns -1.0 (after AGENT_ERROR) when it is not a number
+## or is below `least`.
+func _number(key: String, default: float, least: float) -> float:
+	var s := String(_args.get(key, ""))
+	if s == "":
+		return default
+	if not s.is_valid_float() or float(s) < least:
+		printerr("AGENT_ERROR bad value --%s=%s (expected a number, at least %s)" % [key, s, String.num(least)])
+		return -1.0
+	return float(s)
+
+
+## Unlike --perf this leaves vsync and every other setting alone, because the question is what a player would feel.
+## A frame is timed from one `process_frame` to the next, so it covers scripts, physics and drawing. That signal also
+## keeps firing while the window is minimised, where `frame_post_draw` would never come.
+func _hitch() -> void:
+	var over := _number("hitch", 50.0, 0.1)
+	var secs := _number("hitch-time", 10.0, 0.1)
+	var warm := _number("hitch-warmup", 2.0, 0.0)
+	if over < 0.0 or secs < 0.0 or warm < 0.0:
+		get_tree().quit(2)
+		return
+	_place_camera()
+	_apply_hide()
+	if warm > 0.0:
+		await get_tree().create_timer(warm, true, false, true).timeout
+	await get_tree().process_frame
+	var times: Array[float] = []
+	var count := 0
+	var lost := 0.0
+	var nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	var t0 := Time.get_ticks_usec()
+	var last := t0
+	while last - t0 < int(secs * 1e6):
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		var ms := (now - last) / 1000.0
+		last = now
+		times.append(ms)
+		var nodes_now := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+		if ms > over:
+			count += 1
+			lost += ms
+			print("HITCH ms=%.1f at=%.2f frame=%d nodes=%+d" % [ms, (now - t0) / 1e6, times.size(), nodes_now - nodes])
+		nodes = nodes_now
+	var n := times.size()
+	times.sort()
+	print("HITCHES count=%d over_ms=%s worst_ms=%.1f hitch_total_ms=%.1f p50_ms=%.2f p99_ms=%.2f frames=%d sec=%.1f" % [
+		count, String.num(over), times[n - 1], lost, times[n / 2], times[mini(n - 1, int(n * 0.99))], n, (last - t0) / 1e6])
+	get_tree().quit(1 if count > 0 else 0)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

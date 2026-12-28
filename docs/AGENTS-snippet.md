@@ -19,6 +19,10 @@ Never report a change as done without running the checks below. Read the printed
 - Before and after a change that may cost frame time, measure from the same viewpoint and compare `avg_ms` and `p99_ms`:
   `godot --path . -- --no-focus --perf=6 --cam=x,y,z --look=x,y,z`
   Close other heavy programs first, and never compare a headless number with a windowed one.
+- After a change that spawns, loads or builds things while the game runs, look for single slow frames:
+  `godot --path . -- --no-focus --hitch=50 --hitch-time=20`
+  `HITCHES count=0` (exit code 0) is the goal. Each `HITCH` line gives the length, the moment and how many nodes were
+  added. Repeat the run: a hitch that does not come back at the same moment was the machine, not the project.
 - After placing or moving geometry, scan for z-fighting (no window needed unless the scene uses MultiMesh):
   `godot --headless --path . -s res://addons/agent_kit/dump_scene.gd -- --out=zfight_dump`
   `python tools/zfight_scan.py zfight_dump`
